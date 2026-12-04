@@ -55,7 +55,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         if (label.isBlank()) return false
         val root = rootInActiveWindow ?: return false
         val target = root.findAccessibilityNodeInfosByText(label).firstOrNull {
-            it.isVisibleToUser && it.isEnabled && it.isEditable
+            it.isVisibleToUser && it.isEnabled && it.isEditable && !it.isPassword
         } ?: return false
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
