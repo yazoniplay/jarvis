@@ -6,6 +6,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import com.openminde.jarvis.accessibility.JarvisAccessibilityService
 import com.openminde.jarvis.ai.ChatTurn
@@ -37,6 +38,7 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
     private val mainHandler = Handler(Looper.getMainLooper())
     private val conversationHistory = mutableListOf<ChatTurn>()
     private var pendingTapLabel: String? = null
+    @Volatile private var voiceLoopEnabled = false
 
     override fun onCreateContentView(): View {
         val root = LinearLayout(context).apply {
@@ -83,6 +85,7 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         if (args?.getBoolean("start_listening") == true) {
+            voiceLoopEnabled = true
             statusView?.post { startListening() }
         }
     }
@@ -133,11 +136,29 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         textToSpeech = TextToSpeech(context) { result ->
             if (result == TextToSpeech.SUCCESS) {
                 textToSpeech?.language = Locale.getDefault()
+                textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) {
+                        if (voiceLoopEnabled) {
+                            mainHandler.postDelayed({
+                                if (voiceLoopEnabled) startListening()
+                            }, 320L)
+                        }
+                    }
+                    override fun onError(utteranceId: String?) {
+                        if (voiceLoopEnabled) {
+                            mainHandler.postDelayed({
+                                if (voiceLoopEnabled) startListening()
+                            }, 650L)
+                        }
+                    }
+                })
             }
         }
     }
 
     private fun startListening() {
+        voiceLoopEnabled = true
         val recognizer = speechRecognizer ?: run {
             updateStatus("Voice input unavailable", "Check that Android speech services are installed.")
             return
@@ -358,6 +379,7 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
     }
 
     override fun onHide() {
+        voiceLoopEnabled = false
         speechRecognizer?.cancel()
         listenButton?.isEnabled = true
         super.onHide()
