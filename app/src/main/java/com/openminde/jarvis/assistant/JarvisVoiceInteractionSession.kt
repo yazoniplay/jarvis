@@ -93,10 +93,9 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         shouldAutoListen = args?.getBoolean("start_listening") == true
-        // VoiceInteractionSession does not guarantee a visible window merely because
-        // the service requested a session. Explicitly enable and show our content view.
+        // Android only creates the assistant window when UI is enabled. The framework
+        // owns window presentation; showSession() invokes this callback.
         setUiEnabled(true)
-        showWindow()
         if (shouldAutoListen) {
             voiceLoopEnabled = true
             // Allow the framework to create/attach the content view and initialize the
