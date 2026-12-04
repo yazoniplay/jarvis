@@ -7,6 +7,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
+import com.openminde.jarvis.accessibility.JarvisAccessibilityService
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -147,8 +148,51 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
 
     private fun handleCommand(spoken: String) {
         val normalized = spoken.trim().lowercase(Locale.ROOT)
+        val accessibility = JarvisAccessibilityService.instance
+
+        if (normalized == "scroll down" || normalized == "scroll up") {
+            val moved = accessibility?.scroll(forward = normalized == "scroll down") == true
+            respond(if (moved) "Scrolling." else "I can't access a scrollable control. Enable JARVIS phone controls in Settings.")
+            return
+        }
+
+        if (normalized == "swipe up" || normalized == "swipe down" ||
+            normalized == "swipe left" || normalized == "swipe right"
+        ) {
+            val metrics = context.resources.displayMetrics
+            val centerX = metrics.widthPixels / 2f
+            val centerY = metrics.heightPixels / 2f
+            val distanceX = metrics.widthPixels * 0.32f
+            val distanceY = metrics.heightPixels * 0.32f
+            val (startX, startY, endX, endY) = when (normalized) {
+                "swipe up" -> listOf(centerX, centerY + distanceY, centerX, centerY - distanceY)
+                "swipe down" -> listOf(centerX, centerY - distanceY, centerX, centerY + distanceY)
+                "swipe left" -> listOf(centerX + distanceX, centerY, centerX - distanceX, centerY)
+                else -> listOf(centerX - distanceX, centerY, centerX + distanceX, centerY)
+            }
+            val moved = accessibility?.swipe(startX, startY, endX, endY) == true
+            respond(if (moved) "Done." else "Phone controls are unavailable. Enable the JARVIS accessibility service first.")
+            return
+        }
+
+        if (normalized.startsWith("tap ")) {
+            val label = spoken.trim().substringAfter(' ', "").trim()
+            val clicked = accessibility?.clickByLabel(label) == true
+            respond(if (clicked) "Tapped $label." else "I couldn't find a visible control named $label.")
+            return
+        }
+
+        val typeMatch = Regex("^type (.+) into (.+)$", RegexOption.IGNORE_CASE).matchEntire(spoken.trim())
+        if (typeMatch != null) {
+            val value = typeMatch.groupValues[1].trim()
+            val label = typeMatch.groupValues[2].trim()
+            val entered = accessibility?.setTextByLabel(label, value) == true
+            respond(if (entered) "Entered the text in $label." else "I couldn't find an editable field named $label.")
+            return
+        }
+
         if (!normalized.startsWith("open ")) {
-            respond("I heard you. General AI responses are not connected yet.")
+            respond("I heard you. Try open an app, tap a visible control, scroll, or swipe. General AI responses are not connected yet.")
             return
         }
 
