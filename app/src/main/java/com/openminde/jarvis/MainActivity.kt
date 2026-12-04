@@ -4,34 +4,82 @@ import android.Manifest
 import android.app.role.RoleManager
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.openminde.jarvis.ai.ChatTurn
+import com.openminde.jarvis.ai.GeminiClient
+import com.openminde.jarvis.ai.SecureApiKeyStore
 import com.openminde.jarvis.audio.ClapMonitorService
+import java.util.concurrent.Executors
+
+private data class ChatMessage(val role: String, val text: String)
 
 class MainActivity : ComponentActivity() {
     private val assistantRole = registerForActivityResult(
@@ -50,22 +98,32 @@ class MainActivity : ComponentActivity() {
         if (granted) startClapMonitor()
     }
 
-    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+    private val worker = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private lateinit var keyStore: SecureApiKeyStore
+
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        keyStore = SecureApiKeyStore(this)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = Color(0xFF61DDF2),
-                background = Color(0xFF06111F),
-                surface = Color(0xFF0B1D30),
-                onBackground = Color(0xFFEAF8FF),
-                onSurface = Color(0xFFEAF8FF)
-            )) {
+            MaterialTheme {
                 JarvisHome(
+                    hasApiKey = runCatching { keyStore.read() != null }.getOrDefault(false),
                     onSetAssistant = ::requestAssistantRole,
-                    onAccessibility = {
-                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    },
-                    onEnableClap = ::requestClapPermissions
+                    onAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                    onEnableClap = ::requestClapPermissions,
+                    onSaveApiKey = { key -> keyStore.save(key) },
+                    onRemoveApiKey = { keyStore.clear() },
+                    onSend = { prompt, history, complete ->
+                        worker.execute {
+                            val result = runCatching {
+                                val key = keyStore.read()
+                                    ?: throw IllegalStateException("Add your Gemini API key in AI settings first.")
+                                GeminiClient.generate(key, history)
+                            }
+                            mainHandler.post { complete(result) }
+                        }
+                    }
                 )
             }
         }
@@ -84,11 +142,8 @@ class MainActivity : ComponentActivity() {
 
     private fun startClapMonitor() {
         val intent = Intent(this, ClapMonitorService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
-        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+        else startService(intent)
     }
 
     private fun requestAssistantRole() {
@@ -101,58 +156,345 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onDestroy() {
+        worker.shutdown()
+        super.onDestroy()
+    }
 }
 
 @Composable
 private fun JarvisHome(
+    hasApiKey: Boolean,
     onSetAssistant: () -> Unit,
     onAccessibility: () -> Unit,
-    onEnableClap: () -> Unit
+    onEnableClap: () -> Unit,
+    onSaveApiKey: (String) -> Unit,
+    onRemoveApiKey: () -> Unit,
+    onSend: (String, List<ChatTurn>, (Result<String>) -> Unit) -> Unit
 ) {
+    val messages = remember { mutableStateListOf<ChatMessage>() }
+    var prompt by remember { mutableStateOf("") }
+    var keyDraft by remember { mutableStateOf("") }
+    var keySaved by remember { mutableStateOf(hasApiKey) }
+    var showSettings by remember { mutableStateOf(!hasApiKey) }
+    var sending by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("SYSTEM READY") }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+
     val background = Brush.verticalGradient(
         listOf(Color(0xFF07182A), Color(0xFF030912), Color(0xFF071522))
     )
-    Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
+
+    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF030912)) {
         Column(
-            modifier = Modifier.fillMaxSize().background(background).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            modifier = Modifier.fillMaxSize().background(background)
+                .padding(horizontal = 18.dp).imePadding()
         ) {
-            Text("J A R V I S", color = Color(0xFFB9F4FF), fontSize = 13.sp, letterSpacing = 5.sp)
-            Spacer(Modifier.height(30.dp))
-            Text("◉", color = Color(0xFF5ADCF3), fontSize = 92.sp, fontWeight = FontWeight.Light)
-            Text("Your phone. Your assistant.", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("J A R V I S", color = Color(0xFFB9F4FF), fontSize = 12.sp, letterSpacing = 4.sp, fontWeight = FontWeight.Bold)
+                    Text("PERSONAL INTELLIGENCE", color = Color(0xFF68869F), fontSize = 9.sp, letterSpacing = 2.sp)
+                }
+                TextButton(onClick = { showSettings = !showSettings }) {
+                    Text(if (showSettings) "CLOSE SETTINGS" else "AI SETTINGS", color = Color(0xFF8EEBFA), fontSize = 10.sp, letterSpacing = 1.sp)
+                }
+            }
+
+            AnimatedVisibility(visible = showSettings) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xCC0D2438)),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("GEMINI CONNECTION", color = Color(0xFFB7F5FF), fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (keySaved) "API key encrypted on this device with Android Keystore."
+                            else "Add your Gemini API key to enable general AI conversations.",
+                            color = Color(0xFF9BB4C8), fontSize = 12.sp, lineHeight = 18.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = keyDraft,
+                            onValueChange = { keyDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Gemini API key") },
+                            placeholder = { Text("Paste your key") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            colors = jarvisFieldColors()
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Button(
+                                onClick = {
+                                    if (keyDraft.isNotBlank()) {
+                                        onSaveApiKey(keyDraft)
+                                        keyDraft = ""
+                                        keySaved = true
+                                        showSettings = false
+                                        status = "GEMINI CONNECTED"
+                                    }
+                                },
+                                enabled = keyDraft.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF167F9C))
+                            ) { Text("Save securely", fontSize = 12.sp) }
+                            if (keySaved) {
+                                TextButton(onClick = {
+                                    onRemoveApiKey()
+                                    keySaved = false
+                                    status = "AI KEY REMOVED"
+                                }) { Text("Remove key", color = Color(0xFFFF9E9E), fontSize = 11.sp) }
+                            }
+                        }
+                        Text("Requests go directly from this device to Google's Gemini API. Usage may incur charges under your API account.", color = Color(0xFF6E8BA2), fontSize = 10.sp, lineHeight = 15.sp)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                AnimatedJarvisOrb(modifier = Modifier.size(112.dp), active = sending)
+            }
             Text(
-                "Native Android foundation for your Pixel 9a. Set JARVIS as assistant, grant phone-control access, and enable a visible double-clap listening session.",
-                color = Color(0xFF9BB4C8), fontSize = 14.sp, lineHeight = 21.sp
+                if (sending) "THINKING" else status,
+                modifier = Modifier.fillMaxWidth(),
+                color = if (sending) Color(0xFF8EEBFA) else Color(0xFF65859D),
+                fontSize = 9.sp, letterSpacing = 2.4.sp, fontWeight = FontWeight.SemiBold
             )
-            Spacer(Modifier.height(28.dp))
-            Button(
-                onClick = onSetAssistant,
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF147F9B))
-            ) { Text("Set JARVIS as default assistant", fontWeight = FontWeight.SemiBold) }
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = onEnableClap,
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16445A))
-            ) { Text("Enable double-clap activation") }
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = onAccessibility,
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10283D))
-            ) { Text("Configure phone-control permission") }
-            Spacer(Modifier.height(20.dp))
-            Text(
-                "Double-clap monitoring uses a visible ongoing microphone notification. Stop it at any time from that notification. Hey Jarvis hotword activation will use Android's supported assistant hotword path where the device exposes it.",
-                color = Color(0xFF718DA5), fontSize = 11.sp, lineHeight = 17.sp
+            Spacer(Modifier.height(8.dp))
+
+            if (messages.isEmpty()) {
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("At your service.", color = Color(0xFFE7F7FF), fontSize = 25.sp, fontWeight = FontWeight.Light)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Ask anything. Think out loud. Let's get to work.", color = Color(0xFF7F9AAF), fontSize = 13.sp)
+                    Spacer(Modifier.height(20.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SuggestionChip("Explain a topic") { prompt = "Explain a topic to me: " }
+                        SuggestionChip("Plan my day") { prompt = "Help me plan my day." }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp)
+                ) {
+                    items(messages) { message ->
+                        MessageBubble(message)
+                    }
+                    if (sending) {
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color(0xFF72DFF2), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text("JARVIS is thinking…", color = Color(0xFF86A5BA), fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { prompt = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Message JARVIS…", color = Color(0xFF66839A)) },
+                    maxLines = 4,
+                    shape = RoundedCornerShape(22.dp),
+                    colors = jarvisFieldColors(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = {
+                        if (!sending && prompt.isNotBlank()) {
+                            val text = prompt.trim()
+                            prompt = ""
+                            messages.add(ChatMessage("user", text))
+                            val history = messages.map { ChatTurn(it.role, it.text) }
+                            sending = true
+                            onSend(text, history) { result ->
+                                result.onSuccess {
+                                    messages.add(ChatMessage("assistant", it))
+                                    status = "SYSTEM READY"
+                                }.onFailure {
+                                    messages.add(ChatMessage("assistant", "I couldn't complete that request: ${it.message ?: "Unknown error"}"))
+                                    status = "CHECK CONNECTION"
+                                }
+                                sending = false
+                            }
+                        }
+                    })
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        val text = prompt.trim()
+                        if (text.isNotBlank() && !sending) {
+                            prompt = ""
+                            messages.add(ChatMessage("user", text))
+                            val history = messages.map { ChatTurn(it.role, it.text) }
+                            sending = true
+                            status = "PROCESSING REQUEST"
+                            onSend(text, history) { result ->
+                                result.onSuccess {
+                                    messages.add(ChatMessage("assistant", it))
+                                    status = "SYSTEM READY"
+                                }.onFailure {
+                                    messages.add(ChatMessage("assistant", "I couldn't complete that request: ${it.message ?: "Unknown error"}"))
+                                    status = "CHECK CONNECTION"
+                                }
+                                sending = false
+                            }
+                        }
+                    },
+                    enabled = prompt.isNotBlank() && !sending,
+                    modifier = Modifier.size(54.dp),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF167F9C), disabledContainerColor = Color(0xFF18364A))
+                ) { Text("↑", fontSize = 23.sp, fontWeight = FontWeight.Light) }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TextButton(onClick = onSetAssistant, modifier = Modifier.weight(1f)) {
+                    Text("DEFAULT ASSISTANT", color = Color(0xFF7EA2B9), fontSize = 9.sp, letterSpacing = 0.6.sp)
+                }
+                TextButton(onClick = onEnableClap, modifier = Modifier.weight(1f)) {
+                    Text("DOUBLE-CLAP", color = Color(0xFF7EA2B9), fontSize = 9.sp, letterSpacing = 0.6.sp)
+                }
+                TextButton(onClick = onAccessibility, modifier = Modifier.weight(1f)) {
+                    Text("PHONE ACCESS", color = Color(0xFF7EA2B9), fontSize = 9.sp, letterSpacing = 0.6.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun jarvisFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = Color(0xFFEAF8FF),
+    unfocusedTextColor = Color(0xFFEAF8FF),
+    focusedBorderColor = Color(0xFF4DCBE5),
+    unfocusedBorderColor = Color(0xFF25465C),
+    cursorColor = Color(0xFF8EEBFA),
+    focusedLabelColor = Color(0xFF8EEBFA),
+    unfocusedLabelColor = Color(0xFF7794A9)
+)
+
+@Composable
+private fun SuggestionChip(label: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick) {
+        Text(label, color = Color(0xFF8EEBFA), fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun MessageBubble(message: ChatMessage) {
+    val isUser = message.role == "user"
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(0.88f),
+            shape = RoundedCornerShape(
+                topStart = 18.dp, topEnd = 18.dp,
+                bottomStart = if (isUser) 18.dp else 5.dp,
+                bottomEnd = if (isUser) 5.dp else 18.dp
+            ),
+            colors = CardDefaults.cardColors(
+                containerColor = if (isUser) Color(0xFF123C53) else Color(0xCC10263A)
+            )
+        ) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                Text(
+                    if (isUser) "YOU" else "JARVIS",
+                    color = if (isUser) Color(0xFF80DDF0) else Color(0xFF8DEBF6),
+                    fontSize = 9.sp, letterSpacing = 1.8.sp, fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(5.dp))
+                Text(message.text, color = Color(0xFFE5F3FA), fontSize = 14.sp, lineHeight = 21.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimatedJarvisOrb(modifier: Modifier = Modifier, active: Boolean) {
+    val transition = rememberInfiniteTransition(label = "jarvis-orb")
+    val pulse by transition.animateFloat(
+        initialValue = 0.88f, targetValue = if (active) 1.08f else 1.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (active) 850 else 1900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ), label = "orb-pulse"
+    )
+    val rotation by transition.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(if (active) 2800 else 9000, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "orb-rotation"
+    )
+    Canvas(modifier = modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val radius = size.minDimension * 0.34f * pulse
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFB8F8FF), Color(0xFF3DD7F1), Color(0xFF116A9B), Color.Transparent),
+                center = center,
+                radius = radius * 2.4f
+            ),
+            radius = radius * 2.4f,
+            center = center
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFE7FFFF), Color(0xFF64E8F7), Color(0xFF147CA8)),
+                center = Offset(center.x - radius * 0.25f, center.y - radius * 0.3f),
+                radius = radius * 1.5f
+            ),
+            radius = radius,
+            center = center
+        )
+        rotate(rotation) {
+            drawCircle(
+                color = Color(0x995CE5F6),
+                radius = radius * 1.55f,
+                center = center,
+                style = Stroke(width = 1.1.dp.toPx())
+            )
+            drawArc(
+                color = Color(0xFFE1FFFF),
+                startAngle = 205f,
+                sweepAngle = 78f,
+                useCenter = false,
+                topLeft = Offset(center.x - radius * 1.78f, center.y - radius * 1.78f),
+                size = androidx.compose.ui.geometry.Size(radius * 3.56f, radius * 3.56f),
+                style = Stroke(width = 2.dp.toPx())
             )
         }
+        drawCircle(color = Color.White.copy(alpha = 0.7f), radius = radius * 0.12f, center = Offset(center.x - radius * 0.28f, center.y - radius * 0.32f))
     }
 }
