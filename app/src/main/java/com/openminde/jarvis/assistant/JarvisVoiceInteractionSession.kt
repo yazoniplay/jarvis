@@ -1,22 +1,224 @@
 package com.openminde.jarvis.assistant
 
-import android.graphics.Color
-import android.service.voice.VoiceInteractionSession
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
+import android.service.voice.VoiceInteractionSession
+import java.util.Locale
 
+/**
+ * Small, permission-respecting voice surface.
+ *
+ * The first command router intentionally supports only launching common apps/settings.
+ * General questions are surfaced honestly until an AI provider is configured.
+ */
 class JarvisVoiceInteractionSession(context: android.content.Context) :
     VoiceInteractionSession(context) {
 
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var textToSpeech: TextToSpeech? = null
+    private var statusView: TextView? = null
+    private var transcriptView: TextView? = null
+    private var listenButton: Button? = null
+
     override fun onCreateContentView(): View {
-        return TextView(context).apply {
-            text = "J A R V I S\n\nI'm ready. Voice conversation is the next module."
-            setTextColor(Color.WHITE)
-            textSize = 20f
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(36, 36, 36, 36)
-            setBackgroundColor(Color.rgb(5, 18, 32))
+            setPadding(32, 48, 32, 48)
+            setBackgroundColor(0xFF061321.toInt())
         }
+
+        val title = TextView(context).apply {
+            text = "J A R V I S"
+            textSize = 13f
+            letterSpacing = 0.28f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF9DEEFF.toInt())
+        }
+        statusView = TextView(context).apply {
+            text = "Ready when you are"
+            textSize = 23f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFF2FAFF.toInt())
+            setPadding(0, 28, 0, 18)
+        }
+        transcriptView = TextView(context).apply {
+            text = "Tap the microphone and speak a command."
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF9CB5C9.toInt())
+            setPadding(0, 0, 0, 28)
+        }
+        listenButton = Button(context).apply {
+            text = "Start voice input"
+            setOnClickListener { startListening() }
+        }
+
+        root.addView(title)
+        root.addView(statusView)
+        root.addView(transcriptView)
+        root.addView(listenButton)
+        initializeSpeech()
+        return root
+    }
+
+    private fun initializeSpeech() {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            updateStatus("Speech recognition unavailable", "Use the JARVIS app to check device speech services.")
+            return
+        }
+
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).also { recognizer ->
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    updateStatus("Listening…", "Speak now.")
+                }
+
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() {
+                    updateStatus("Processing…", "Working on your command.")
+                }
+
+                override fun onError(error: Int) {
+                    updateStatus("Didn't catch that", "Tap Start voice input and try again.")
+                    listenButton?.isEnabled = true
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val spoken = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        .orEmpty()
+                    listenButton?.isEnabled = true
+                    if (spoken.isBlank()) {
+                        updateStatus("No speech detected", "Tap Start voice input to try again.")
+                    } else {
+                        transcriptView?.text = "“$spoken”"
+                        handleCommand(spoken)
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+        }
+
+        textToSpeech = TextToSpeech(context) { result ->
+            if (result == TextToSpeech.SUCCESS) {
+                textToSpeech?.language = Locale.getDefault()
+            }
+        }
+    }
+
+    private fun startListening() {
+        val recognizer = speechRecognizer ?: run {
+            updateStatus("Voice input unavailable", "Check that Android speech services are installed.")
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to JARVIS")
+        }
+        listenButton?.isEnabled = false
+        updateStatus("Starting microphone…", "Android will show its microphone indicator.")
+        try {
+            recognizer.startListening(intent)
+        } catch (_: SecurityException) {
+            listenButton?.isEnabled = true
+            updateStatus("Microphone permission needed", "Grant microphone access in Android Settings.")
+        } catch (_: IllegalStateException) {
+            listenButton?.isEnabled = true
+            updateStatus("Voice input busy", "Wait a moment and try again.")
+        }
+    }
+
+    private fun handleCommand(spoken: String) {
+        val normalized = spoken.trim().lowercase(Locale.ROOT)
+        if (!normalized.startsWith("open ")) {
+            respond("I heard you. General AI responses are not connected yet.")
+            return
+        }
+
+        val requestedApp = normalized.removePrefix("open ").trim()
+        val appPackages = mapOf(
+            "youtube" to "com.google.android.youtube",
+            "gmail" to "com.google.android.gm",
+            "chrome" to "com.android.chrome",
+            "google chrome" to "com.android.chrome",
+            "maps" to "com.google.android.apps.maps",
+            "google maps" to "com.google.android.apps.maps",
+            "camera" to "com.google.android.GoogleCamera",
+            "messages" to "com.google.android.apps.messaging",
+            "google messages" to "com.google.android.apps.messaging",
+            "calendar" to "com.google.android.calendar",
+            "spotify" to "com.spotify.music"
+        )
+
+        if (requestedApp == "settings") {
+            try {
+                context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                respond("Opening Settings.")
+            } catch (_: Exception) {
+                respond("I couldn't open Settings.")
+            }
+            return
+        }
+
+        val packageName = appPackages[requestedApp]
+        if (packageName == null) {
+            respond("I don't have an app shortcut for $requestedApp yet.")
+            return
+        }
+
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
+            respond("$requestedApp doesn't appear to be installed.")
+            return
+        }
+        try {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
+            respond("Opening $requestedApp.")
+        } catch (_: Exception) {
+            respond("I couldn't open $requestedApp.")
+        }
+    }
+
+    private fun respond(message: String) {
+        updateStatus(message, transcriptView?.text?.toString().orEmpty())
+        textToSpeech?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis-response")
+    }
+
+    private fun updateStatus(status: String, detail: String) {
+        statusView?.text = status
+        transcriptView?.text = detail
+    }
+
+    override fun onHide() {
+        speechRecognizer?.cancel()
+        listenButton?.isEnabled = true
+        super.onHide()
+    }
+
+    override fun onDestroy() {
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        textToSpeech?.stop()
+        textToSpeech?.shutdown()
+        textToSpeech = null
+        super.onDestroy()
     }
 }
