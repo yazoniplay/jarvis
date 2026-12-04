@@ -1,7 +1,6 @@
 package com.openminde.jarvis
 
 import android.Manifest
-import android.app.role.RoleManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -11,7 +10,6 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -87,20 +85,6 @@ import java.util.concurrent.Executors
 private data class ChatMessage(val role: String, val text: String)
 
 class MainActivity : ComponentActivity() {
-    private val assistantRole = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        val roleManager = getSystemService(RoleManager::class.java)
-        val isDefault = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            roleManager?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
-        Toast.makeText(
-            this,
-            if (isDefault) "JARVIS is now your default digital assistant."
-            else "JARVIS was not selected as the default assistant.",
-            Toast.LENGTH_LONG
-        ).show()
-    }
-
     private var pendingActivation = "clap"
 
     private val notificationPermission = registerForActivityResult(
@@ -211,33 +195,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestAssistantRole() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            Toast.makeText(this, "Android's assistant role requires Android 10 or newer.", Toast.LENGTH_LONG).show()
-            return
-        }
-
-        val roleManager = getSystemService(RoleManager::class.java)
-        if (roleManager == null || !roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
-            Toast.makeText(this, "Android does not currently expose the assistant role. Opening voice input settings.", Toast.LENGTH_LONG).show()
-            openVoiceInputSettings()
-            return
-        }
-
-        if (roleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
-            Toast.makeText(this, "JARVIS is already your default digital assistant.", Toast.LENGTH_SHORT).show()
-            openVoiceInputSettings()
-            return
-        }
-
-        assistantRole.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
+        // The ASSISTANT role is not requestable through RoleManager on current
+        // Android builds. Send the user to the system-owned default-app picker.
+        openAssistantSettings()
     }
 
-    private fun openVoiceInputSettings() {
-        runCatching {
-            startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
-        }.onFailure {
-            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+    private fun openAssistantSettings() {
+        val opened = runCatching {
+            startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        }.isSuccess
+        if (!opened) {
+            val voiceSettingsOpened = runCatching {
+                startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+            }.isSuccess
+            if (!voiceSettingsOpened) {
+                Toast.makeText(this, "Open Settings > Apps > Default apps > Digital assistant app, then select JARVIS.", Toast.LENGTH_LONG).show()
+                return
+            }
         }
+        Toast.makeText(this, "In Default apps, open Digital assistant app and select JARVIS.", Toast.LENGTH_LONG).show()
     }
 
     override fun onDestroy() {
