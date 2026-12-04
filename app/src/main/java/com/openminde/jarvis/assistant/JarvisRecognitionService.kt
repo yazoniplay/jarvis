@@ -18,12 +18,15 @@ class JarvisRecognitionService : RecognitionService() {
     override fun onStartListening(intent: Intent, callback: Callback) {
         releaseRecognizer()
         activeCallback = callback
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            callback.error(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+        val systemRecognizer = runCatching {
+            JarvisSpeechRecognizerFactory.create(this)
+        }.getOrNull()
+        if (systemRecognizer == null) {
+            callback.error(SpeechRecognizer.ERROR_CLIENT)
             return
         }
 
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { speech ->
+        recognizer = systemRecognizer.also { speech ->
             speech.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     activeCallback?.readyForSpeech(params ?: Bundle())
