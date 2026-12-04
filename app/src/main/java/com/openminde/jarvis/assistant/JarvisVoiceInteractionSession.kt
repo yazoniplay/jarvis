@@ -39,6 +39,7 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
     private val conversationHistory = mutableListOf<ChatTurn>()
     private var pendingTapLabel: String? = null
     @Volatile private var voiceLoopEnabled = false
+    @Volatile private var shouldAutoListen = false
 
     override fun onCreateContentView(): View {
         val root = LinearLayout(context).apply {
@@ -79,12 +80,14 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         root.addView(transcriptView)
         root.addView(listenButton)
         initializeSpeech()
+        if (shouldAutoListen) root.post { startListening() }
         return root
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        if (args?.getBoolean("start_listening") == true) {
+        shouldAutoListen = args?.getBoolean("start_listening") == true
+        if (shouldAutoListen) {
             voiceLoopEnabled = true
             statusView?.post { startListening() }
         }
