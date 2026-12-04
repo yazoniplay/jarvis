@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">JARVIS</string>
+    <string name="accessibility_service_description">Allows JARVIS to navigate visible app interfaces only when you explicitly enable this service.</string>
+</resources>
