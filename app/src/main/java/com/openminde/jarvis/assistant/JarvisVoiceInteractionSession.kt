@@ -11,6 +11,9 @@ import android.view.Gravity
 import com.openminde.jarvis.accessibility.JarvisAccessibilityService
 import com.openminde.jarvis.ai.ChatTurn
 import com.openminde.jarvis.ai.GeminiClient
+import com.openminde.jarvis.ai.GroqClient
+import com.openminde.jarvis.ai.FishAudioClient
+import com.openminde.jarvis.ai.FishAudioPlayer
 import com.openminde.jarvis.ai.SecureApiKeyStore
 import android.os.Handler
 import android.os.Looper
@@ -32,6 +35,7 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
+    private val fishAudioPlayer = FishAudioPlayer(context)
     private var statusView: TextView? = null
     private var transcriptView: TextView? = null
     private var listenButton: Button? = null
@@ -286,7 +290,7 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         }
 
         if (!normalized.startsWith("open ")) {
-            askGemini(spoken)
+            askAi(spoken)
             return
         }
 
@@ -340,40 +344,72 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
     }
 
 
-    private fun askGemini(prompt: String) {
-        val key = try {
-            SecureApiKeyStore(context).read()
-        } catch (_: Exception) {
-            null
-        }
-        if (key.isNullOrBlank()) {
-            respond("Connect your Gemini API key in the JARVIS app before asking general questions.")
+    private fun askAi(prompt: String) {
+        val keyStore = SecureApiKeyStore(context)
+        val groqKey = runCatching { keyStore.read("groq") }.getOrNull()
+        val geminiKey = runCatching { keyStore.read() }.getOrNull()
+        if (groqKey.isNullOrBlank() && geminiKey.isNullOrBlank()) {
+            respond("Connect your Groq API key in JARVIS settings before asking general questions.")
             return
         }
 
         conversationHistory.add(ChatTurn("user", prompt))
-        updateStatus("Thinking…", "Sending your question to Gemini.")
+        updateStatus("Thinking…", "Sending your question to Groq.")
         listenButton?.isEnabled = false
 
         Thread({
-            val result = runCatching { GeminiClient.generate(key, conversationHistory.toList()) }
+            val result = runCatching {
+                if (!groqKey.isNullOrBlank()) GroqClient.generate(groqKey, conversationHistory.toList())
+                else GeminiClient.generate(geminiKey!!, conversationHistory.toList())
+            }
             mainHandler.post {
                 listenButton?.isEnabled = true
                 result.onSuccess { answer ->
                     conversationHistory.add(ChatTurn("assistant", answer))
-                    updateStatus(answer, "You: $prompt")
-                    textToSpeech?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "jarvis-ai-response")
+                    updateStatus(answer, "You: " + prompt)
+                    speak(answer, "jarvis-ai-response")
                 }.onFailure { error ->
                     if (conversationHistory.lastOrNull()?.role == "user") conversationHistory.removeAt(conversationHistory.lastIndex)
-                    respond("I couldn't reach Gemini: " + (error.message ?: "unknown error"))
+                    respond("I couldn't reach the AI provider: " + (error.message ?: "unknown error"))
                 }
             }
-        }, "JarvisGeminiRequest").start()
+        }, "JarvisAiRequest").start()
+    }
+
+    private fun speak(message: String, utteranceId: String) {
+        val keyStore = SecureApiKeyStore(context)
+        val fishKey = runCatching { keyStore.read("fish") }.getOrNull()
+        if (fishKey.isNullOrBlank()) {
+            speakWithAndroid(message, utteranceId)
+            return
+        }
+        val voiceId = runCatching { keyStore.readFishVoiceId() }.getOrNull()
+        Thread({
+            val audio = runCatching { FishAudioClient.synthesize(fishKey, message, voiceId) }
+            mainHandler.post {
+                audio.onSuccess { bytes ->
+                    runCatching {
+                        fishAudioPlayer.play(
+                            bytes,
+                            onFinished = { if (voiceLoopEnabled) startListening() },
+                            onError = { speakWithAndroid(message, utteranceId) }
+                        )
+                    }.onFailure { speakWithAndroid(message, utteranceId) }
+                }.onFailure {
+                    updateStatus("Fish Audio unavailable", "Using Android speech for this response.")
+                    speakWithAndroid(message, utteranceId)
+                }
+            }
+        }, "JarvisFishAudio").start()
+    }
+
+    private fun speakWithAndroid(message: String, utteranceId: String) {
+        textToSpeech?.speak(message, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
     }
 
     private fun respond(message: String) {
         updateStatus(message, transcriptView?.text?.toString().orEmpty())
-        textToSpeech?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis-response")
+        speak(message, "jarvis-response")
     }
 
     private fun updateStatus(status: String, detail: String) {
@@ -384,6 +420,7 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
     override fun onHide() {
         voiceLoopEnabled = false
         speechRecognizer?.cancel()
+        fishAudioPlayer.stop()
         listenButton?.isEnabled = true
         super.onHide()
     }
@@ -393,6 +430,7 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         speechRecognizer = null
         textToSpeech?.stop()
         textToSpeech?.shutdown()
+        fishAudioPlayer.stop()
         textToSpeech = null
         super.onDestroy()
     }
