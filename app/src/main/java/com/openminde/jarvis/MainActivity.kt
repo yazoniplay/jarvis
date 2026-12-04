@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
                 JarvisHome(
                     hasGroqKey = runCatching { keyStore.read("groq") != null }.getOrDefault(false),
                     hasFishKey = runCatching { keyStore.read("fish") != null }.getOrDefault(false),
+                    savedFishVoiceId = runCatching { keyStore.readFishVoiceId().orEmpty() }.getOrDefault(""),
                     onSetAssistant = ::requestAssistantRole,
                     onAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                     onEnableClap = ::requestClapPermissions,
@@ -220,6 +221,7 @@ class MainActivity : ComponentActivity() {
 private fun JarvisHome(
     hasGroqKey: Boolean,
     hasFishKey: Boolean,
+    savedFishVoiceId: String,
     onSetAssistant: () -> Unit,
     onAccessibility: () -> Unit,
     onEnableClap: () -> Unit,
@@ -235,7 +237,7 @@ private fun JarvisHome(
     var prompt by remember { mutableStateOf("") }
     var groqKeyDraft by remember { mutableStateOf("") }
     var fishKeyDraft by remember { mutableStateOf("") }
-    var fishVoiceDraft by remember { mutableStateOf("") }
+    var fishVoiceDraft by remember { mutableStateOf(savedFishVoiceId) }
     var groqSaved by remember { mutableStateOf(hasGroqKey) }
     var fishSaved by remember { mutableStateOf(hasFishKey) }
     var testing by remember { mutableStateOf(false) }
