@@ -7,10 +7,10 @@
   "scripts": {
     "dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:electron\"",
     "dev:renderer": "vite --host 127.0.0.1",
-    "dev:electron": "wait-on http://127.0.0.1:5173 && cross-env JARVIS_DEV=1 electron .",
+    "dev:electron": "tsc -p tsconfig.electron.json && wait-on http://127.0.0.1:5173 && cross-env JARVIS_DEV=1 electron .",
     "build": "tsc -b && vite build && tsc -p tsconfig.electron.json",
     "start": "electron .",
-    "typecheck": "tsc -b --pretty",
+    "typecheck": "tsc -b --pretty && tsc -p tsconfig.electron.json --noEmit",
     "preview": "vite preview"
   },
   "dependencies": {
