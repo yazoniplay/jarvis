@@ -8,6 +8,11 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import com.openminde.jarvis.accessibility.JarvisAccessibilityService
+import com.openminde.jarvis.ai.ChatTurn
+import com.openminde.jarvis.ai.GeminiClient
+import com.openminde.jarvis.ai.SecureApiKeyStore
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -29,6 +34,9 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
     private var statusView: TextView? = null
     private var transcriptView: TextView? = null
     private var listenButton: Button? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val conversationHistory = mutableListOf<ChatTurn>()
+    private var pendingTapLabel: String? = null
 
     override fun onCreateContentView(): View {
         val root = LinearLayout(context).apply {
@@ -70,6 +78,13 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         root.addView(listenButton)
         initializeSpeech()
         return root
+    }
+
+    override fun onShow(args: Bundle?, showFlags: Int) {
+        super.onShow(args, showFlags)
+        if (args?.getBoolean("start_listening") == true) {
+            statusView?.post { startListening() }
+        }
     }
 
     private fun initializeSpeech() {
@@ -150,6 +165,24 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         val normalized = spoken.trim().lowercase(Locale.ROOT)
         val accessibility = JarvisAccessibilityService.instance
 
+        if (normalized == "cancel action" || normalized == "cancel") {
+            pendingTapLabel = null
+            respond("Action cancelled.")
+            return
+        }
+
+        if (normalized == "confirm action" || normalized == "confirm") {
+            val label = pendingTapLabel
+            pendingTapLabel = null
+            if (label == null) {
+                respond("There is no pending action to confirm.")
+            } else {
+                val clicked = accessibility?.clickByLabel(label) == true
+                respond(if (clicked) "Confirmed. Tapped $label." else "I couldn't find that control anymore.")
+            }
+            return
+        }
+
         if (normalized == "scroll down" || normalized == "scroll up") {
             val moved = accessibility?.scroll(forward = normalized == "scroll down") == true
             respond(if (moved) "Scrolling." else "I can't access a scrollable control. Enable JARVIS phone controls in Settings.")
@@ -177,6 +210,11 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
 
         if (normalized.startsWith("tap ")) {
             val label = spoken.trim().substringAfter(' ', "").trim()
+            if (label.matches(Regex("(?i).*(send|delete|remove|buy|purchase|pay|transfer|submit|post|publish|share|block|confirm|place order|unsubscribe).*"))) {
+                pendingTapLabel = label
+                respond("That control may cause an external or irreversible action. Say confirm action to proceed, or cancel action.")
+                return
+            }
             val clicked = accessibility?.clickByLabel(label) == true
             respond(if (clicked) "Tapped $label." else "I couldn't find a visible control named $label.")
             return
@@ -192,7 +230,7 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         }
 
         if (!normalized.startsWith("open ")) {
-            respond("I heard you. Try open an app, tap a visible control, scroll, or swipe. General AI responses are not connected yet.")
+            askGemini(spoken)
             return
         }
 
@@ -239,6 +277,38 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         } catch (_: Exception) {
             respond("I couldn't open $requestedApp.")
         }
+    }
+
+
+    private fun askGemini(prompt: String) {
+        val key = try {
+            SecureApiKeyStore(context).read()
+        } catch (_: Exception) {
+            null
+        }
+        if (key.isNullOrBlank()) {
+            respond("Connect your Gemini API key in the JARVIS app before asking general questions.")
+            return
+        }
+
+        conversationHistory.add(ChatTurn("user", prompt))
+        updateStatus("Thinking…", "Sending your question to Gemini.")
+        listenButton?.isEnabled = false
+
+        Thread({
+            val result = runCatching { GeminiClient.generate(key, conversationHistory.toList()) }
+            mainHandler.post {
+                listenButton?.isEnabled = true
+                result.onSuccess { answer ->
+                    conversationHistory.add(ChatTurn("assistant", answer))
+                    updateStatus(answer, "You: $prompt")
+                    textToSpeech?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "jarvis-ai-response")
+                }.onFailure { error ->
+                    if (conversationHistory.lastOrNull()?.role == "user") conversationHistory.removeAt(conversationHistory.lastIndex)
+                    respond("I couldn't reach Gemini: " + (error.message ?: "unknown error"))
+                }
+            }
+        }, "JarvisGeminiRequest").start()
     }
 
     private fun respond(message: String) {
