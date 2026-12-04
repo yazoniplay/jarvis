@@ -34,6 +34,11 @@
         </service>
 
         <service
+            android:name=".assistant.JarvisVoiceInteractionSessionService"
+            android:permission="android.permission.BIND_VOICE_INTERACTION"
+            android:exported="true" />
+
+        <service
             android:name=".accessibility.JarvisAccessibilityService"
             android:label="JARVIS phone controls"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
