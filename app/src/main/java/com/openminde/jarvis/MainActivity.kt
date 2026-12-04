@@ -152,6 +152,9 @@ class MainActivity : ComponentActivity() {
     private fun startActivationService() {
         val service = if (pendingActivation == "hotword") WakeWordService::class.java
             else ClapMonitorService::class.java
+        val otherService = if (pendingActivation == "hotword") ClapMonitorService::class.java
+            else WakeWordService::class.java
+        stopService(Intent(this, otherService))
         val intent = Intent(this, service)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
         else startService(intent)
