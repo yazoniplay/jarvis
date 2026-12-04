@@ -74,7 +74,7 @@ class ClapMonitorService : Service() {
 
         try {
             recorder = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -125,7 +125,11 @@ class ClapMonitorService : Service() {
                 lastClapAt = 0L
                 updateNotification("Double clap detected — opening JARVIS")
                 pauseForAssistant()
-                JarvisVoiceInteractionService.showFromClap()
+                val opened = JarvisVoiceInteractionService.showFromClap()
+                if (!opened) {
+                    resumeAfterAssistant()
+                    updateNotification("Select JARVIS as your default assistant to use double-clap")
+                }
                 return
             }
         }
