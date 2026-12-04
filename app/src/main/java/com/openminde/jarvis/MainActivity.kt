@@ -1,9 +1,9 @@
 package com.openminde.jarvis
 
+import android.Manifest
 import android.app.role.RoleManager
 import android.content.Intent
 import android.os.Build
-import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,7 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,13 +31,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.openminde.jarvis.audio.ClapMonitorService
 
 class MainActivity : ComponentActivity() {
     private val assistantRole = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+    private val microphonePermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startClapMonitor()
+    }
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
@@ -52,9 +58,21 @@ class MainActivity : ComponentActivity() {
                     onSetAssistant = ::requestAssistantRole,
                     onAccessibility = {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    },
+                    onEnableClap = {
+                        microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 )
             }
+        }
+    }
+
+    private fun startClapMonitor() {
+        val intent = Intent(this, ClapMonitorService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
         }
     }
 
@@ -71,7 +89,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun JarvisHome(onSetAssistant: () -> Unit, onAccessibility: () -> Unit) {
+private fun JarvisHome(
+    onSetAssistant: () -> Unit,
+    onAccessibility: () -> Unit,
+    onEnableClap: () -> Unit
+) {
     val background = Brush.verticalGradient(
         listOf(Color(0xFF07182A), Color(0xFF030912), Color(0xFF071522))
     )
@@ -87,26 +109,33 @@ private fun JarvisHome(onSetAssistant: () -> Unit, onAccessibility: () -> Unit) 
             Text("Your phone. Your assistant.", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
             Text(
-                "The Android foundation is online. Connect JARVIS as your digital assistant to begin setup.",
+                "Native Android foundation for your Pixel 9a. Set JARVIS as assistant, grant phone-control access, and enable a visible double-clap listening session.",
                 color = Color(0xFF9BB4C8), fontSize = 14.sp, lineHeight = 21.sp
             )
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(28.dp))
             Button(
                 onClick = onSetAssistant,
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF147F9B))
             ) { Text("Set JARVIS as default assistant", fontWeight = FontWeight.SemiBold) }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onEnableClap,
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16445A))
+            ) { Text("Enable double-clap activation") }
+            Spacer(Modifier.height(10.dp))
             Button(
                 onClick = onAccessibility,
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10283D))
             ) { Text("Configure phone-control permission") }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(20.dp))
             Text(
-                "Microphone and accessibility access remain under your control. Background wake activation will be enabled only through Android-supported assistant APIs.",
+                "Double-clap monitoring uses a visible ongoing microphone notification. Stop it at any time from that notification. Hey Jarvis hotword activation will use Android's supported assistant hotword path where the device exposes it.",
                 color = Color(0xFF718DA5), fontSize = 11.sp, lineHeight = 17.sp
             )
         }
