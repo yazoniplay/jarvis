@@ -2,12 +2,21 @@
 
 Native Android assistant project for the Google Pixel 9a, targeting Android 17.
 
+## AI and voice providers
+
+- **Groq** is the primary general conversation engine, using the OpenAI-compatible Chat Completions endpoint and the `openai/gpt-oss-20b` model.
+- **Fish Audio** provides natural speech output through `POST /v1/tts`, using `s2.1-pro-free` for the initial test integration.
+- **Android SpeechRecognizer** handles voice input. Fish Audio is currently output-only.
+- Existing Gemini credentials remain available as a fallback for older installs.
+
 ## Current implementation
 
 - Native Kotlin + Jetpack Compose interface with a layered animated energy orb, rotating orbital tracks, ambient glow, chat bubbles, and responsive thinking state.
-- Gemini general conversation through the Gemini generateContent API.
-- Provider API key entry in the app, encrypted at rest using an AES-GCM key held by Android Keystore.
-- Conversation context is included in requests (most recent 24 turns); current chat transcript is held in app memory.
+- Groq general conversation with recent-turn context.
+- Fish Audio MP3 synthesis and playback, with Android TextToSpeech fallback if Fish Audio is not configured or a request fails.
+- In-app **Test Groq** and **Test voice** controls.
+- Groq and Fish Audio API keys encrypted at rest using AES-GCM with an Android Keystore key.
+- Optional Fish Audio voice model ID (`reference_id`) saved locally; leave it blank to use the provider's default voice.
 - Android assistant-role onboarding and VoiceInteractionService session.
 - Opt-in “Hey JARVIS” phrase listener using Android's configured SpeechRecognizer, started explicitly from the app and shown as an ongoing microphone notification.
 - Opt-in double-clap activation as a separate foreground microphone service.
@@ -16,14 +25,18 @@ Native Android assistant project for the Google Pixel 9a, targeting Android 17.
 - Consequential visible controls with labels such as Send, Delete, Buy, Pay, Transfer, Submit, Post and Publish require a spoken confirmation.
 - GitHub Actions builds and uploads a debug APK artifact.
 
-## Setup
+## Setup and first test
 
 1. Install the debug APK from the latest successful Android CI run.
-2. Open JARVIS and choose AI Settings.
-3. Add a Gemini API key from your Google AI Studio project. The key is encrypted locally with Android Keystore; it is not committed to this repository.
-4. Choose Default assistant and select JARVIS in Android's system prompt.
-5. For phone UI control, enable JARVIS phone controls in Android Accessibility settings.
-6. For “Hey JARVIS”, tap the activation control and grant microphone and notification permissions. The ongoing notification includes a Stop listening action.
+2. Open JARVIS → **AI Settings**.
+3. Paste your Groq API key and tap **Save Groq**.
+4. Tap **Test Groq**. A successful result updates the status to **GROQ TEST PASSED**.
+5. Paste your Fish Audio API key and tap **Save voice**.
+6. Optionally paste a Fish Audio voice model ID. Leave it blank to use the default voice.
+7. Tap **Test voice**. JARVIS should speak a short test phrase.
+8. Send a message to JARVIS. Groq generates the answer; Fish Audio speaks it when configured.
+
+API keys are entered only in the app and are never required in chat or GitHub. Check provider terms, account permissions, usage limits and pricing before testing. The free Fish Audio model is selected for initial evaluation; other models may incur charges.
 
 ## Wake phrase and microphone behavior
 
@@ -37,16 +50,17 @@ Accessibility can interact with visible controls in apps that expose accessibili
 
 JARVIS does not silently capture the screen. Screen text is read only after an explicit “read screen” command and password fields are excluded. Message sending, deletion, purchases, payments, account changes, and similar consequential actions require confirmation when routed through the voice tap command. This is not unrestricted control of every app or system surface.
 
-## AI and privacy
+## Privacy and reliability
 
-- Requests are sent directly from the device to Google's Gemini API using the key entered by the user.
-- API usage, rate limits, and possible charges are governed by the user's Google AI account.
-- Do not share API keys in chat or commit them to Git.
-- The current app keeps conversation history in memory only; it is not yet a persistent, synchronized chat database.
-- No AI provider credentials are bundled in the APK.
+- Provider requests are sent directly from the device to Groq or Fish Audio over HTTPS.
+- API keys are encrypted locally with Android Keystore and stored in app-private preferences.
+- Fish Audio MP3 output is kept in a temporary app-cache file and deleted after playback completes.
+- Chat history currently remains in app memory; it is not a persistent, synchronized chat database.
+- Network access, provider outages, account limits and device audio routing can affect results.
+- No provider credentials are bundled in the APK.
 
 ## Build
 
 Open the project in Android Studio and run the app configuration on a Pixel device or emulator.
 
-GitHub Actions installs Android SDK 37, runs the app assembleDebug task, and uploads app-debug.apk as jarvis-android-debug under the workflow's Artifacts section.
+GitHub Actions installs Android SDK 37, runs the app assembleDebug task, and uploads app-debug.apk as **jarvis-android-debug** under the workflow's Artifacts section.
