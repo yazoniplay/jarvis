@@ -77,6 +77,7 @@ import com.openminde.jarvis.ai.ChatTurn
 import com.openminde.jarvis.ai.GeminiClient
 import com.openminde.jarvis.ai.SecureApiKeyStore
 import com.openminde.jarvis.audio.ClapMonitorService
+import com.openminde.jarvis.audio.WakeWordService
 import java.util.concurrent.Executors
 
 private data class ChatMessage(val role: String, val text: String)
@@ -85,6 +86,8 @@ class MainActivity : ComponentActivity() {
     private val assistantRole = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { }
+
+    private var pendingActivation = "clap"
 
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -95,7 +98,7 @@ class MainActivity : ComponentActivity() {
     private val microphonePermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startClapMonitor()
+        if (granted) startActivationService()
     }
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -112,6 +115,7 @@ class MainActivity : ComponentActivity() {
                     onSetAssistant = ::requestAssistantRole,
                     onAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                     onEnableClap = ::requestClapPermissions,
+                    onEnableHotword = ::requestHotwordPermissions,
                     onSaveApiKey = { key -> keyStore.save(key) },
                     onRemoveApiKey = { keyStore.clear() },
                     onSend = { prompt, history, complete ->
@@ -129,7 +133,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestClapPermissions() {
+    private fun requestClapPermissions() = requestActivationPermissions("clap")
+
+    private fun requestHotwordPermissions() = requestActivationPermissions("hotword")
+
+    private fun requestActivationPermissions(mode: String) {
+        pendingActivation = mode
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -140,8 +149,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startClapMonitor() {
-        val intent = Intent(this, ClapMonitorService::class.java)
+    private fun startActivationService() {
+        val service = if (pendingActivation == "hotword") WakeWordService::class.java
+            else ClapMonitorService::class.java
+        val intent = Intent(this, service)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
         else startService(intent)
     }
@@ -169,6 +180,7 @@ private fun JarvisHome(
     onSetAssistant: () -> Unit,
     onAccessibility: () -> Unit,
     onEnableClap: () -> Unit,
+    onEnableHotword: () -> Unit,
     onSaveApiKey: (String) -> Unit,
     onRemoveApiKey: () -> Unit,
     onSend: (String, List<ChatTurn>, (Result<String>) -> Unit) -> Unit
@@ -376,17 +388,25 @@ private fun JarvisHome(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 TextButton(onClick = onSetAssistant, modifier = Modifier.weight(1f)) {
-                    Text("DEFAULT ASSISTANT", color = Color(0xFF7EA2B9), fontSize = 9.sp, letterSpacing = 0.6.sp)
+                    Text("DEFAULT ASSISTANT", color = Color(0xFF7EA2B9), fontSize = 8.sp, letterSpacing = 0.3.sp)
                 }
+                TextButton(onClick = onEnableHotword, modifier = Modifier.weight(1f)) {
+                    Text("HEY JARVIS", color = Color(0xFF8EEBFA), fontSize = 8.sp, letterSpacing = 0.5.sp)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 TextButton(onClick = onEnableClap, modifier = Modifier.weight(1f)) {
-                    Text("DOUBLE-CLAP", color = Color(0xFF7EA2B9), fontSize = 9.sp, letterSpacing = 0.6.sp)
+                    Text("DOUBLE-CLAP", color = Color(0xFF7EA2B9), fontSize = 8.sp, letterSpacing = 0.5.sp)
                 }
                 TextButton(onClick = onAccessibility, modifier = Modifier.weight(1f)) {
-                    Text("PHONE ACCESS", color = Color(0xFF7EA2B9), fontSize = 9.sp, letterSpacing = 0.6.sp)
+                    Text("PHONE ACCESS", color = Color(0xFF7EA2B9), fontSize = 8.sp, letterSpacing = 0.5.sp)
                 }
             }
         }
