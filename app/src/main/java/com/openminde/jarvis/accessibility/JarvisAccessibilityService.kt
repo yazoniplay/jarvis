@@ -45,10 +45,21 @@ class JarvisAccessibilityService : AccessibilityService() {
         if (label.isBlank()) return false
         val root = rootInActiveWindow ?: return false
         val matches = root.findAccessibilityNodeInfosByText(label)
-        val target = matches.firstOrNull {
-            it.isVisibleToUser && it.isEnabled && it.isClickable
+        val exact = matches.firstOrNull { node ->
+            node.isVisibleToUser && (
+                node.text?.toString()?.trim()?.equals(label, ignoreCase = true) == true ||
+                node.contentDescription?.toString()?.trim()?.equals(label, ignoreCase = true) == true
+            )
+        } ?: return false
+
+        var target: AccessibilityNodeInfo? = exact
+        while (target != null) {
+            if (target.isVisibleToUser && target.isEnabled && target.isClickable) {
+                return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            target = target.parent
         }
-        return target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        return false
     }
 
     /** Enters text only into a visible editable field explicitly targeted by its label. */
