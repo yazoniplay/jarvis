@@ -8,9 +8,9 @@
     "dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:electron\"",
     "dev:renderer": "vite --host 127.0.0.1",
     "dev:electron": "tsc -p tsconfig.electron.json && wait-on http://127.0.0.1:5173 && cross-env JARVIS_DEV=1 electron .",
-    "build": "tsc -b && vite build && tsc -p tsconfig.electron.json",
+    "build": "tsc --noEmit && vite build && tsc -p tsconfig.electron.json",
     "start": "electron .",
-    "typecheck": "tsc -b --pretty && tsc -p tsconfig.electron.json --noEmit",
+    "typecheck": "tsc --noEmit --pretty && tsc -p tsconfig.electron.json --noEmit",
     "preview": "vite preview"
   },
   "dependencies": {
