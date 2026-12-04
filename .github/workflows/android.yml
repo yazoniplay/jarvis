@@ -24,7 +24,9 @@ jobs:
       - name: Install Android 17 SDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+          # AGP resolves compileSdk 37 through the historical android-37 directory name.
+          ln -sfn android-37.0 "$ANDROID_HOME/platforms/android-37"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.4.1"
