@@ -1,6 +1,8 @@
 package com.openminde.jarvis.assistant
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.service.voice.VoiceInteractionService
 import android.util.Log
 
@@ -23,17 +25,26 @@ class JarvisVoiceInteractionService : VoiceInteractionService() {
 
     companion object {
         @Volatile private var activeInstance: JarvisVoiceInteractionService? = null
+        private val mainHandler = Handler(Looper.getMainLooper())
 
         /** Opens the assistant session after an explicitly enabled clap monitor detects two claps. */
-        fun showFromClap() {
+        fun showFromClap(): Boolean {
+            val service = activeInstance ?: return false
             val args = Bundle().apply { putBoolean("start_listening", true) }
-            activeInstance?.showSession(args, 0)
+            mainHandler.post {
+                if (activeInstance === service) service.showSession(args, 0)
+            }
+            return true
         }
 
         /** Opens the session and begins a foreground, user-visible speech turn. */
-        fun showFromWakeWord() {
+        fun showFromWakeWord(): Boolean {
+            val service = activeInstance ?: return false
             val args = Bundle().apply { putBoolean("start_listening", true) }
-            activeInstance?.showSession(args, 0)
+            mainHandler.post {
+                if (activeInstance === service) service.showSession(args, 0)
+            }
+            return true
         }
 
         private const val TAG = "JarvisVoice"
