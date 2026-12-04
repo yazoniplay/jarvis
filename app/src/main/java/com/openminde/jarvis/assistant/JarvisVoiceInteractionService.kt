@@ -29,6 +29,12 @@ class JarvisVoiceInteractionService : VoiceInteractionService() {
             activeInstance?.showSession(Bundle(), 0)
         }
 
+        /** Opens the session and begins a foreground, user-visible speech turn. */
+        fun showFromWakeWord() {
+            val args = Bundle().apply { putBoolean("start_listening", true) }
+            activeInstance?.showSession(args, 0)
+        }
+
         private const val TAG = "JarvisVoice"
     }
 }
