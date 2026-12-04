@@ -51,6 +51,7 @@
 
         <service
             android:name=".assistant.JarvisVoiceInteractionSessionService"
+            android:label="JARVIS voice session"
             android:permission="android.permission.BIND_VOICE_INTERACTION"
             android:exported="true" />
 
