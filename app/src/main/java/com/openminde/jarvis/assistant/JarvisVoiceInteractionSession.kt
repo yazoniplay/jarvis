@@ -183,6 +183,38 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
             return
         }
 
+        val globalAction = when (normalized) {
+            "back", "go back" -> "back"
+            "home", "go home", "home screen" -> "home"
+            "recent apps", "show recent apps", "open recent apps" -> "recents"
+            "show notifications", "open notifications" -> "notifications"
+            "quick settings", "open quick settings" -> "quick settings"
+            "lock phone", "lock screen" -> "lock screen"
+            else -> null
+        }
+        if (globalAction != null) {
+            val done = accessibility?.globalAction(globalAction) == true
+            respond(if (done) "Done." else "That system action isn't available on this device.")
+            return
+        }
+
+        if (normalized == "read screen" || normalized == "read this screen" || normalized == "what is on my screen") {
+            val visibleText = accessibility?.readVisibleText().orEmpty()
+            respond(if (visibleText.isBlank()) "I can't read visible text in this window." else visibleText)
+            return
+        }
+
+        if (normalized == "open wifi settings" || normalized == "open wi fi settings") {
+            context.startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            respond("Opening Wi-Fi settings.")
+            return
+        }
+        if (normalized == "open bluetooth settings") {
+            context.startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            respond("Opening Bluetooth settings.")
+            return
+        }
+
         if (normalized == "scroll down" || normalized == "scroll up") {
             val moved = accessibility?.scroll(forward = normalized == "scroll down") == true
             respond(if (moved) "Scrolling." else "I can't access a scrollable control. Enable JARVIS phone controls in Settings.")
@@ -259,15 +291,19 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
             return
         }
 
-        val packageName = appPackages[requestedApp]
-        if (packageName == null) {
-            respond("I don't have an app shortcut for $requestedApp yet.")
-            return
-        }
+        val packageManager = context.packageManager
+        val launchIntent = appPackages[requestedApp]?.let(packageManager::getLaunchIntentForPackage)
+            ?: packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+            ).firstOrNull { info ->
+                info.loadLabel(packageManager).toString().trim().equals(requestedApp, ignoreCase = true)
+            }?.let { info ->
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setClassName(info.activityInfo.packageName, info.activityInfo.name)
+            }
 
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
         if (launchIntent == null) {
-            respond("$requestedApp doesn't appear to be installed.")
+            respond("$requestedApp doesn't appear to be installed, or Android doesn't expose it as a launchable app.")
             return
         }
         try {
