@@ -278,7 +278,7 @@ private fun JarvisHome(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                AnimatedJarvisOrb(modifier = Modifier.size(112.dp), active = sending)
+                AnimatedJarvisOrb(modifier = Modifier.size(136.dp), active = sending)
             }
             Text(
                 if (sending) "THINKING" else status,
@@ -466,55 +466,124 @@ private fun MessageBubble(message: ChatMessage) {
 private fun AnimatedJarvisOrb(modifier: Modifier = Modifier, active: Boolean) {
     val transition = rememberInfiniteTransition(label = "jarvis-orb")
     val pulse by transition.animateFloat(
-        initialValue = 0.88f, targetValue = if (active) 1.08f else 1.02f,
+        initialValue = 0.91f, targetValue = if (active) 1.09f else 1.025f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (active) 850 else 1900, easing = FastOutSlowInEasing),
+            animation = tween(if (active) 620 else 2100, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ), label = "orb-pulse"
     )
     val rotation by transition.animateFloat(
         initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(if (active) 2800 else 9000, easing = androidx.compose.animation.core.LinearEasing)),
+        animationSpec = infiniteRepeatable(tween(if (active) 1900 else 11000, easing = androidx.compose.animation.core.LinearEasing)),
         label = "orb-rotation"
     )
+    val counterRotation by transition.animateFloat(
+        initialValue = 360f, targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(if (active) 2600 else 15000, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "orb-counter-rotation"
+    )
+    val shimmer by transition.animateFloat(
+        initialValue = 0.35f, targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "orb-shimmer"
+    )
+
     Canvas(modifier = modifier) {
         val center = Offset(size.width / 2f, size.height / 2f)
-        val radius = size.minDimension * 0.34f * pulse
+        val radius = size.minDimension * 0.255f * pulse
+        val orbit = radius * 1.55f
+
+        // Atmospheric bloom behind the core.
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFFB8F8FF), Color(0xFF3DD7F1), Color(0xFF116A9B), Color.Transparent),
+                colors = listOf(
+                    Color(0x995BEAFF),
+                    Color(0x5541BCEB),
+                    Color(0x22136DAD),
+                    Color.Transparent
+                ),
                 center = center,
-                radius = radius * 2.4f
+                radius = radius * 3.35f
             ),
-            radius = radius * 2.4f,
+            radius = radius * 3.35f,
             center = center
         )
+
+        // Fine outer halo and rotating orbital tracks.
+        drawCircle(
+            color = Color(0x335CE5F6),
+            radius = orbit * 1.28f,
+            center = center,
+            style = Stroke(width = 0.8.dp.toPx())
+        )
+        rotate(rotation) {
+            drawCircle(
+                color = Color(0x885CE5F6),
+                radius = orbit,
+                center = center,
+                style = Stroke(width = 1.dp.toPx())
+            )
+            drawArc(
+                brush = Brush.sweepGradient(
+                    listOf(Color.Transparent, Color(0xFFBDFBFF), Color(0xFF35CDEB), Color.Transparent),
+                    center
+                ),
+                startAngle = 12f,
+                sweepAngle = 108f,
+                useCenter = false,
+                topLeft = Offset(center.x - orbit * 1.22f, center.y - orbit * 1.22f),
+                size = androidx.compose.ui.geometry.Size(orbit * 2.44f, orbit * 2.44f),
+                style = Stroke(width = 2.dp.toPx())
+            )
+            drawCircle(
+                color = Color(0xFFE5FFFF),
+                radius = 2.6.dp.toPx(),
+                center = Offset(center.x + orbit, center.y)
+            )
+        }
+        rotate(counterRotation) {
+            drawArc(
+                color = Color(0x9971E7F5),
+                startAngle = 188f,
+                sweepAngle = 92f,
+                useCenter = false,
+                topLeft = Offset(center.x - orbit * 1.48f, center.y - orbit * 1.48f),
+                size = androidx.compose.ui.geometry.Size(orbit * 2.96f, orbit * 2.96f),
+                style = Stroke(width = 1.3.dp.toPx())
+            )
+            drawCircle(
+                color = Color(0xFF79EDFA),
+                radius = 1.8.dp.toPx(),
+                center = Offset(center.x, center.y - orbit * 1.48f)
+            )
+        }
+
+        // Glass-like energy sphere.
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFFE7FFFF), Color(0xFF64E8F7), Color(0xFF147CA8)),
-                center = Offset(center.x - radius * 0.25f, center.y - radius * 0.3f),
-                radius = radius * 1.5f
+                colors = listOf(
+                    Color(0xFFF4FFFF),
+                    Color(0xFF9DF6FF),
+                    Color(0xFF3ACDEB),
+                    Color(0xFF126C9F),
+                    Color(0xFF082D55)
+                ),
+                center = Offset(center.x - radius * 0.32f, center.y - radius * 0.38f),
+                radius = radius * 1.72f
             ),
             radius = radius,
             center = center
         )
-        rotate(rotation) {
-            drawCircle(
-                color = Color(0x995CE5F6),
-                radius = radius * 1.55f,
-                center = center,
-                style = Stroke(width = 1.1.dp.toPx())
-            )
-            drawArc(
-                color = Color(0xFFE1FFFF),
-                startAngle = 205f,
-                sweepAngle = 78f,
-                useCenter = false,
-                topLeft = Offset(center.x - radius * 1.78f, center.y - radius * 1.78f),
-                size = androidx.compose.ui.geometry.Size(radius * 3.56f, radius * 3.56f),
-                style = Stroke(width = 2.dp.toPx())
-            )
-        }
-        drawCircle(color = Color.White.copy(alpha = 0.7f), radius = radius * 0.12f, center = Offset(center.x - radius * 0.28f, center.y - radius * 0.32f))
+        drawCircle(
+            color = Color.White.copy(alpha = shimmer * 0.34f),
+            radius = radius * 0.72f,
+            center = Offset(center.x - radius * 0.24f, center.y - radius * 0.3f),
+            style = Stroke(width = 0.9.dp.toPx())
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.82f),
+            radius = radius * 0.085f,
+            center = Offset(center.x - radius * 0.3f, center.y - radius * 0.38f)
+        )
     }
 }
