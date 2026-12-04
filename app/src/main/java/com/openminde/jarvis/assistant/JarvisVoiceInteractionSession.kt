@@ -9,6 +9,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import com.openminde.jarvis.accessibility.JarvisAccessibilityService
+import com.openminde.jarvis.audio.ClapMonitorService
 import com.openminde.jarvis.ai.ChatTurn
 import com.openminde.jarvis.ai.GeminiClient
 import com.openminde.jarvis.ai.GroqClient
@@ -442,6 +443,7 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         speechRecognizer?.cancel()
         fishAudioPlayer.stop()
         listenButton?.isEnabled = true
+        ClapMonitorService.resumeAfterAssistant()
         super.onHide()
     }
 
