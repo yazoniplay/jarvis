@@ -103,12 +103,15 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
     }
 
     private fun initializeSpeech() {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            updateStatus("Speech recognition unavailable", "Use the JARVIS app to check device speech services.")
+        val systemRecognizer = runCatching {
+            JarvisSpeechRecognizerFactory.create(context)
+        }.getOrNull()
+        if (systemRecognizer == null) {
+            updateStatus("Speech recognition unavailable", "Enable an Android speech provider or on-device speech recognition.")
             return
         }
 
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).also { recognizer ->
+        speechRecognizer = systemRecognizer.also { recognizer ->
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     updateStatus("Listening…", "I'm listening, boss.")
