@@ -191,7 +191,7 @@ private fun JarvisHome(
     var keySaved by remember { mutableStateOf(hasApiKey) }
     var showSettings by remember { mutableStateOf(!hasApiKey) }
     var sending by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("SYSTEM READY") }
+    var status by remember { mutableStateOf(if (hasApiKey) "SYSTEM READY" else "GEMINI NOT CONNECTED") }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size) {
