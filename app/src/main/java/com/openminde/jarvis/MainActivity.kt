@@ -75,6 +75,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openminde.jarvis.ai.ChatTurn
 import com.openminde.jarvis.ai.GeminiClient
+import com.openminde.jarvis.ai.GroqClient
+import com.openminde.jarvis.ai.FishAudioClient
+import com.openminde.jarvis.ai.FishAudioPlayer
 import com.openminde.jarvis.ai.SecureApiKeyStore
 import com.openminde.jarvis.audio.ClapMonitorService
 import com.openminde.jarvis.audio.WakeWordService
@@ -104,26 +107,61 @@ class MainActivity : ComponentActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var keyStore: SecureApiKeyStore
+    private lateinit var fishAudioPlayer: FishAudioPlayer
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         keyStore = SecureApiKeyStore(this)
+        fishAudioPlayer = FishAudioPlayer(this)
         setContent {
             MaterialTheme {
                 JarvisHome(
-                    hasApiKey = runCatching { keyStore.read() != null }.getOrDefault(false),
+                    hasGroqKey = runCatching { keyStore.read("groq") != null }.getOrDefault(false),
+                    hasFishKey = runCatching { keyStore.read("fish") != null }.getOrDefault(false),
                     onSetAssistant = ::requestAssistantRole,
                     onAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                     onEnableClap = ::requestClapPermissions,
                     onEnableHotword = ::requestHotwordPermissions,
-                    onSaveApiKey = { key -> keyStore.save(key) },
-                    onRemoveApiKey = { keyStore.clear() },
+                    onSaveGroqKey = { key -> keyStore.save("groq", key) },
+                    onSaveFishKey = { key -> keyStore.save("fish", key) },
+                    onSaveFishVoiceId = { voiceId -> keyStore.saveFishVoiceId(voiceId) },
+                    onTestGroq = { complete ->
+                        worker.execute {
+                            val result = runCatching {
+                                val key = keyStore.read("groq")
+                                    ?: throw IllegalStateException("Add your Groq API key first.")
+                                GroqClient.generate(key, listOf(ChatTurn("user", "Reply with exactly: Groq connection successful.")))
+                            }
+                            mainHandler.post { complete(result) }
+                        }
+                    },
+                    onTestFish = { voiceId, complete ->
+                        worker.execute {
+                            val result = runCatching {
+                                val key = keyStore.read("fish")
+                                    ?: throw IllegalStateException("Add your Fish Audio API key first.")
+                                FishAudioClient.synthesize(key, "JARVIS voice test. All systems operational.", voiceId)
+                            }
+                            mainHandler.post {
+                                result.onSuccess { audio ->
+                                    runCatching {
+                                        fishAudioPlayer.play(audio, onFinished = { complete(Result.success(Unit)) }, onError = { complete(Result.failure(IllegalStateException("Could not play Fish Audio output."))) })
+                                    }.onFailure { complete(Result.failure(it)) }
+                                }.onFailure { complete(Result.failure(it)) }
+                            }
+                        }
+                    },
                     onSend = { prompt, history, complete ->
                         worker.execute {
                             val result = runCatching {
-                                val key = keyStore.read()
-                                    ?: throw IllegalStateException("Add your Gemini API key in AI settings first.")
-                                GeminiClient.generate(key, history)
+                                val groqKey = keyStore.read("groq")
+                                if (!groqKey.isNullOrBlank()) {
+                                    GroqClient.generate(groqKey, history)
+                                } else {
+                                    val geminiKey = keyStore.read()
+                                        ?: throw IllegalStateException("Add your Groq API key in AI settings first.")
+                                    GeminiClient.generate(geminiKey, history)
+                                }
                             }
                             mainHandler.post { complete(result) }
                         }
@@ -173,28 +211,37 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         worker.shutdown()
+        fishAudioPlayer.stop()
         super.onDestroy()
     }
 }
 
 @Composable
 private fun JarvisHome(
-    hasApiKey: Boolean,
+    hasGroqKey: Boolean,
+    hasFishKey: Boolean,
     onSetAssistant: () -> Unit,
     onAccessibility: () -> Unit,
     onEnableClap: () -> Unit,
     onEnableHotword: () -> Unit,
-    onSaveApiKey: (String) -> Unit,
-    onRemoveApiKey: () -> Unit,
+    onSaveGroqKey: (String) -> Unit,
+    onSaveFishKey: (String) -> Unit,
+    onSaveFishVoiceId: (String) -> Unit,
+    onTestGroq: (((Result<String>) -> Unit) -> Unit),
+    onTestFish: (String, (Result<Unit>) -> Unit) -> Unit,
     onSend: (String, List<ChatTurn>, (Result<String>) -> Unit) -> Unit
 ) {
     val messages = remember { mutableStateListOf<ChatMessage>() }
     var prompt by remember { mutableStateOf("") }
-    var keyDraft by remember { mutableStateOf("") }
-    var keySaved by remember { mutableStateOf(hasApiKey) }
-    var showSettings by remember { mutableStateOf(!hasApiKey) }
+    var groqKeyDraft by remember { mutableStateOf("") }
+    var fishKeyDraft by remember { mutableStateOf("") }
+    var fishVoiceDraft by remember { mutableStateOf("") }
+    var groqSaved by remember { mutableStateOf(hasGroqKey) }
+    var fishSaved by remember { mutableStateOf(hasFishKey) }
+    var testing by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(!hasGroqKey || !hasFishKey) }
     var sending by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf(if (hasApiKey) "SYSTEM READY" else "GEMINI NOT CONNECTED") }
+    var status by remember { mutableStateOf(if (hasGroqKey) "GROQ CONNECTED" else "GROQ NOT CONNECTED") }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size) {
@@ -231,47 +278,83 @@ private fun JarvisHome(
                     shape = RoundedCornerShape(20.dp)
                 ) {
                     Column(Modifier.padding(16.dp)) {
-                        Text("GEMINI CONNECTION", color = Color(0xFFB7F5FF), fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            if (keySaved) "API key encrypted on this device with Android Keystore."
-                            else "Add your Gemini API key to enable general AI conversations.",
-                            color = Color(0xFF9BB4C8), fontSize = 12.sp, lineHeight = 18.sp
-                        )
-                        Spacer(Modifier.height(10.dp))
+                        Text("AI ENGINE · GROQ", color = Color(0xFFB7F5FF), fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(5.dp))
+                        Text(if (groqSaved) "Groq key encrypted on this device." else "Groq powers JARVIS general intelligence.", color = Color(0xFF9BB4C8), fontSize = 12.sp)
                         OutlinedTextField(
-                            value = keyDraft,
-                            onValueChange = { keyDraft = it },
+                            value = groqKeyDraft,
+                            onValueChange = { groqKeyDraft = it },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
-                            label = { Text("Gemini API key") },
-                            placeholder = { Text("Paste your key") },
+                            label = { Text("Groq API key") },
+                            placeholder = { Text("gsk_…") },
                             visualTransformation = PasswordVisualTransformation(),
                             colors = jarvisFieldColors()
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Button(
-                                onClick = {
-                                    if (keyDraft.isNotBlank()) {
-                                        onSaveApiKey(keyDraft)
-                                        keyDraft = ""
-                                        keySaved = true
-                                        showSettings = false
-                                        status = "GEMINI CONNECTED"
-                                    }
-                                },
-                                enabled = keyDraft.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF167F9C))
-                            ) { Text("Save securely", fontSize = 12.sp) }
-                            if (keySaved) {
-                                TextButton(onClick = {
-                                    onRemoveApiKey()
-                                    keySaved = false
-                                    status = "AI KEY REMOVED"
-                                }) { Text("Remove key", color = Color(0xFFFF9E9E), fontSize = 11.sp) }
+                            Button(onClick = {
+                                if (groqKeyDraft.isNotBlank()) {
+                                    onSaveGroqKey(groqKeyDraft)
+                                    groqKeyDraft = ""
+                                    groqSaved = true
+                                    status = "GROQ KEY SAVED"
+                                }
+                            }, enabled = groqKeyDraft.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF167F9C))) {
+                                Text("Save Groq", fontSize = 12.sp)
                             }
+                            TextButton(onClick = {
+                                testing = true
+                                onTestGroq { result ->
+                                    testing = false
+                                    status = result.fold({ "GROQ TEST PASSED" }, { "GROQ ERROR: " + (it.message ?: "Unknown") })
+                                }
+                            }, enabled = groqSaved && !testing) { Text("Test Groq", color = Color(0xFF8EEBFA), fontSize = 11.sp) }
                         }
-                        Text("Requests go directly from this device to Google's Gemini API. Usage may incur charges under your API account.", color = Color(0xFF6E8BA2), fontSize = 10.sp, lineHeight = 15.sp)
+
+                        Spacer(Modifier.height(14.dp))
+                        Text("VOICE ENGINE · FISH AUDIO", color = Color(0xFFB7F5FF), fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(5.dp))
+                        Text(if (fishSaved) "Fish Audio key encrypted on this device." else "Fish Audio generates JARVIS's spoken replies.", color = Color(0xFF9BB4C8), fontSize = 12.sp)
+                        OutlinedTextField(
+                            value = fishKeyDraft,
+                            onValueChange = { fishKeyDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Fish Audio API key") },
+                            placeholder = { Text("Paste your key") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            colors = jarvisFieldColors()
+                        )
+                        OutlinedTextField(
+                            value = fishVoiceDraft,
+                            onValueChange = { fishVoiceDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Fish Audio voice model ID (optional)") },
+                            placeholder = { Text("Leave blank for default voice") },
+                            colors = jarvisFieldColors()
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Button(onClick = {
+                                if (fishKeyDraft.isNotBlank()) {
+                                    onSaveFishKey(fishKeyDraft)
+                                    fishKeyDraft = ""
+                                    fishSaved = true
+                                    status = "FISH AUDIO KEY SAVED"
+                                }
+                                onSaveFishVoiceId(fishVoiceDraft)
+                            }, enabled = fishKeyDraft.isNotBlank() || fishVoiceDraft.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF167F9C))) {
+                                Text("Save voice", fontSize = 12.sp)
+                            }
+                            TextButton(onClick = {
+                                testing = true
+                                onTestFish(fishVoiceDraft) { result ->
+                                    testing = false
+                                    status = result.fold({ "FISH AUDIO TEST PASSED" }, { "FISH AUDIO ERROR: " + (it.message ?: "Unknown") })
+                                }
+                            }, enabled = fishSaved && !testing) { Text("Test voice", color = Color(0xFF8EEBFA), fontSize = 11.sp) }
+                        }
+                        Text("Groq requests use your Groq account. Fish Audio uses the s2.1-pro-free model for this test. Check provider usage and limits before extended testing.", color = Color(0xFF6E8BA2), fontSize = 10.sp, lineHeight = 15.sp)
                     }
                 }
             }
