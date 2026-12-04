@@ -26,7 +26,8 @@ class JarvisVoiceInteractionService : VoiceInteractionService() {
 
         /** Opens the assistant session after an explicitly enabled clap monitor detects two claps. */
         fun showFromClap() {
-            activeInstance?.showSession(Bundle(), 0)
+            val args = Bundle().apply { putBoolean("start_listening", true) }
+            activeInstance?.showSession(args, 0)
         }
 
         /** Opens the session and begins a foreground, user-visible speech turn. */
