@@ -101,6 +101,8 @@ class WakeWordService : Service() {
             running = false
             handler.removeCallbacksAndMessages(null)
             try { recognizer?.cancel() } catch (_: Exception) { }
+            recognizer?.destroy()
+            recognizer = null
             updateNotification("Wake phrase detected — opening JARVIS")
             JarvisVoiceInteractionService.showFromWakeWord()
             stopSelf()
