@@ -36,6 +36,8 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
+    @Volatile private var textToSpeechReady = false
+    @Volatile private var pendingAndroidSpeech: Pair<String, String>? = null
     private val fishAudioPlayer = FishAudioPlayer(context)
     private var statusView: TextView? = null
     private var transcriptView: TextView? = null
@@ -85,20 +87,23 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         root.addView(transcriptView)
         root.addView(listenButton)
         initializeSpeech()
-        if (shouldAutoListen) root.post { startListening() }
         return root
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         shouldAutoListen = args?.getBoolean("start_listening") == true
+        // VoiceInteractionSession does not guarantee a visible window merely because
+        // the service requested a session. Explicitly enable and show our content view.
+        setUiEnabled(true)
+        showWindow()
         if (shouldAutoListen) {
             voiceLoopEnabled = true
-            // Do not depend on the content view being attached yet; clap activation
-            // must immediately enter hands-free listening without a button tap.
+            // Allow the framework to create/attach the content view and initialize the
+            // recognizer before starting the first hands-free turn.
             mainHandler.postDelayed({
                 if (voiceLoopEnabled) startListening()
-            }, 180L)
+            }, 550L)
         }
     }
 
@@ -162,10 +167,15 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
             })
         }
 
-        textToSpeech = TextToSpeech(context) { result ->
-            if (result == TextToSpeech.SUCCESS) {
-                textToSpeech?.language = Locale.getDefault()
-                textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+        if (textToSpeech == null) textToSpeech = TextToSpeech(context) { result ->
+            mainHandler.post {
+                if (result == TextToSpeech.SUCCESS) {
+                    textToSpeech?.language = Locale.getDefault()
+                    textToSpeechReady = true
+                    val pending = pendingAndroidSpeech
+                    pendingAndroidSpeech = null
+                    if (pending != null) speakWithAndroid(pending.first, pending.second)
+                    textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) = Unit
                     override fun onDone(utteranceId: String?) {
                         if (voiceLoopEnabled) {
@@ -174,14 +184,18 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
                             }, 320L)
                         }
                     }
-                    override fun onError(utteranceId: String?) {
-                        if (voiceLoopEnabled) {
-                            mainHandler.postDelayed({
-                                if (voiceLoopEnabled) startListening()
-                            }, 650L)
+                        override fun onError(utteranceId: String?) {
+                            if (voiceLoopEnabled) {
+                                mainHandler.postDelayed({
+                                    if (voiceLoopEnabled) startListening()
+                                }, 650L)
+                            }
                         }
-                    }
-                })
+                    })
+                } else {
+                    textToSpeechReady = false
+                    updateStatus("Speech output unavailable", "Android text-to-speech could not initialize on this device.")
+                }
             }
         }
     }
@@ -428,7 +442,17 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
     }
 
     private fun speakWithAndroid(message: String, utteranceId: String) {
-        textToSpeech?.speak(message, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        val engine = textToSpeech
+        if (engine == null || !textToSpeechReady) {
+            // TTS initialization is asynchronous. Keep the latest response instead of
+            // silently dropping the first reply when the user speaks immediately.
+            pendingAndroidSpeech = message to utteranceId
+            return
+        }
+        val result = engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        if (result == TextToSpeech.ERROR) {
+            updateStatus("Unable to speak response", "Check the Android text-to-speech engine in system settings.")
+        }
     }
 
     private fun respond(message: String) {
@@ -455,6 +479,8 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         speechRecognizer = null
         textToSpeech?.stop()
         textToSpeech?.shutdown()
+        textToSpeechReady = false
+        pendingAndroidSpeech = null
         fishAudioPlayer.stop()
         textToSpeech = null
         super.onDestroy()
