@@ -33,6 +33,7 @@ class ClapMonitorService : Service() {
     private var worker: Thread? = null
     private var lastClapAt = 0L
     private var armed = true
+    @Volatile private var pausedForAssistant = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -42,6 +43,7 @@ class ClapMonitorService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        activeInstance = this
         if (running) return START_STICKY
 
         createNotificationChannel()
@@ -122,6 +124,7 @@ class ClapMonitorService : Service() {
             if (delta in 250L..1_200L) {
                 lastClapAt = 0L
                 updateNotification("Double clap detected — opening JARVIS")
+                pauseForAssistant()
                 JarvisVoiceInteractionService.showFromClap()
                 return
             }
@@ -129,7 +132,34 @@ class ClapMonitorService : Service() {
         lastClapAt = now
     }
 
+    /** Release the microphone before the voice session starts recording speech. */
+    private fun pauseForAssistant() {
+        if (!running) return
+        pausedForAssistant = true
+        running = false
+        try { recorder?.stop() } catch (_: Exception) { }
+        recorder?.release()
+        recorder = null
+        worker?.interrupt()
+        worker = null
+        updateNotification("Paused while JARVIS is talking with you")
+    }
+
+    private fun resumeAfterAssistant() {
+        if (!pausedForAssistant) return
+        pausedForAssistant = false
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            startMonitoring()
+            updateNotification("Listening for two claps")
+        } else {
+            updateNotification("Microphone permission needed")
+        }
+    }
+
     private fun stopMonitoring() {
+        pausedForAssistant = false
         running = false
         try { recorder?.stop() } catch (_: Exception) { }
         recorder?.release()
@@ -177,10 +207,17 @@ class ClapMonitorService : Service() {
 
     override fun onDestroy() {
         stopMonitoring()
+        if (activeInstance === this) activeInstance = null
         super.onDestroy()
     }
 
     companion object {
+        @Volatile private var activeInstance: ClapMonitorService? = null
+
+        fun resumeAfterAssistant() {
+            activeInstance?.resumeAfterAssistant()
+        }
+
         const val ACTION_STOP = "com.openminde.jarvis.action.STOP_CLAP_MONITOR"
         private const val TAG = "JarvisClap"
         private const val CHANNEL_ID = "jarvis_voice_activation"
