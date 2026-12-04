@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.Bundle
+import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.util.Log
@@ -61,6 +62,46 @@ class JarvisAccessibilityService : AccessibilityService() {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
         }
         return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    /** Invokes a documented Android global navigation action. */
+    fun globalAction(action: String): Boolean {
+        val actionId = when (action.lowercase()) {
+            "back" -> GLOBAL_ACTION_BACK
+            "home" -> GLOBAL_ACTION_HOME
+            "recents", "recent apps" -> GLOBAL_ACTION_RECENTS
+            "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
+            "quick settings" -> GLOBAL_ACTION_QUICK_SETTINGS
+            "power dialog" -> GLOBAL_ACTION_POWER_DIALOG
+            "lock screen" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_LOCK_SCREEN else return false
+            else -> return false
+        }
+        return performGlobalAction(actionId)
+    }
+
+    /**
+     * Returns text from the active visible window only when explicitly requested.
+     * Password fields and non-visible nodes are excluded; nothing is persisted.
+     */
+    fun readVisibleText(maxCharacters: Int = 3_500): String {
+        val root = rootInActiveWindow ?: return ""
+        val output = StringBuilder()
+        fun visit(node: AccessibilityNodeInfo) {
+            if (output.length >= maxCharacters || !node.isVisibleToUser) return
+            if (!node.isPassword) {
+                val value = node.text?.toString()?.trim().orEmpty()
+                if (value.isNotBlank() && output.indexOf(value) < 0) {
+                    if (output.isNotEmpty()) output.append("\n")
+                    output.append(value.take(maxCharacters - output.length))
+                }
+            }
+            for (index in 0 until node.childCount) {
+                if (output.length >= maxCharacters) break
+                node.getChild(index)?.let(::visit)
+            }
+        }
+        visit(root)
+        return output.toString()
     }
 
     /** Scrolls the first visible scrollable container in the requested direction. */
