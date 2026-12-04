@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type FormEvent, type CSSProperties } from "react";
 import {
   Activity, AudioLines, BrainCircuit, CheckCircle2, ChevronDown,
   Command, Cpu, Mic, Monitor, ShieldCheck, Sparkles, Terminal,
@@ -18,7 +18,7 @@ export default function App() {
   const [log, setLog] = useState(initialLog);
   const [listening, setListening] = useState(false);
 
-  function submitCommand(event: React.FormEvent<HTMLFormElement>) {
+  function submitCommand(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = command.trim();
     if (!value) return;
@@ -66,7 +66,7 @@ export default function App() {
               </div>
               <div className="core-state">{listening ? "VOICE INPUT ENABLED" : "AWAITING INSTRUCTION"}</div>
               <div className="waveform" aria-hidden="true">
-                {Array.from({ length:  forty }, (_, index) => <i key={index} style={{ "--bar": 8 + ((index * 17 + 13) % 25) } as React.CSSProperties} />)}
+                {Array.from({ length:  forty }, (_, index) => <i key={index} style={{ "--bar": 8 + ((index * 17 + 13) % 25) } as CSSProperties} />)}
               </div>
               <div className="core-foot"><span><Wifi size={13} /> LOCAL SESSION</span><span><ShieldCheck size={13} /> PERMISSIONS LOCKED</span></div>
             </div>
