@@ -38,6 +38,12 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { }
 
+    private val notificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
     private val microphonePermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -59,11 +65,20 @@ class MainActivity : ComponentActivity() {
                     onAccessibility = {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     },
-                    onEnableClap = {
-                        microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
-                    }
+                    onEnableClap = ::requestClapPermissions
                 )
             }
+        }
+    }
+
+    private fun requestClapPermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
