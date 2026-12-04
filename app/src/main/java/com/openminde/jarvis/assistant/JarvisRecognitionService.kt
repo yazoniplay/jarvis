@@ -51,6 +51,9 @@ class JarvisRecognitionService : RecognitionService() {
                 override fun onPartialResults(partialResults: Bundle?) {
                     activeCallback?.partialResults(partialResults ?: Bundle())
                 }
+                override fun onEvent(eventType: Int, params: Bundle?) {
+                    // RecognitionService.Callback has no event forwarding method.
+                }
             })
             speech.startListening(intent)
         }
