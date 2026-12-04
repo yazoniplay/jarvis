@@ -93,7 +93,11 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         shouldAutoListen = args?.getBoolean("start_listening") == true
         if (shouldAutoListen) {
             voiceLoopEnabled = true
-            statusView?.post { startListening() }
+            // Do not depend on the content view being attached yet; clap activation
+            // must immediately enter hands-free listening without a button tap.
+            mainHandler.postDelayed({
+                if (voiceLoopEnabled) startListening()
+            }, 180L)
         }
     }
 
@@ -106,19 +110,33 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).also { recognizer ->
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
-                    updateStatus("Listening…", "Speak now.")
+                    updateStatus("Listening…", "I'm listening, boss.")
                 }
 
                 override fun onBeginningOfSpeech() = Unit
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() {
-                    updateStatus("Processing…", "Working on your command.")
+                    updateStatus("Processing…", "One moment, boss.")
                 }
 
                 override fun onError(error: Int) {
-                    updateStatus("Didn't catch that", "Tap Start voice input and try again.")
                     listenButton?.isEnabled = true
+                    val retryable = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_NETWORK ||
+                        error == SpeechRecognizer.ERROR_SERVER ||
+                        error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                    updateStatus(
+                        if (retryable && voiceLoopEnabled) "Still listening…" else "Voice input interrupted",
+                        if (retryable && voiceLoopEnabled) "I didn't catch that. Speak when ready." else "Tap the microphone to resume."
+                    )
+                    if (retryable && voiceLoopEnabled) {
+                        mainHandler.postDelayed({
+                            if (voiceLoopEnabled) startListening()
+                        }, 650L)
+                    }
                 }
 
                 override fun onResults(results: Bundle?) {
@@ -173,11 +191,13 @@ class JarvisVoiceInteractionSession(context: android.content.Context) :
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to JARVIS")
         }
         listenButton?.isEnabled = false
-        updateStatus("Starting microphone…", "Android will show its microphone indicator.")
+        updateStatus("Listening…", "Go ahead, boss. I'm listening.")
         try {
             recognizer.startListening(intent)
         } catch (_: SecurityException) {
